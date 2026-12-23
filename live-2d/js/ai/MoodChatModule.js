@@ -283,8 +283,8 @@ class MoodChatModule {
                 return;
             }
 
-            // 发送到LLM
-            await voiceChat.sendToLLM(this.prompt);
+            // 发送到LLM（标记为主动回合：可检索记忆，但不当作主人输入入库）
+            await voiceChat.sendToLLM(this.prompt, { origin: 'proactive', source: 'mood-chat' });
 
             // 监听TTS结束事件，TTS播放完成后才开始计时
             const ttsEndHandler = () => {

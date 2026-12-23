@@ -8,6 +8,21 @@ const { toolExecutor } = require('./tool-executor.js');
 const { getAvatarMotionMode } = require('../avatar/motion-mode.js');
 const { motionDirector, isChoreographyConfigEnabled } = require('./motion-director.js');
 const { llmProviderManager } = require('../core/llm-provider.js');
+// turn-origin 仅用于被动/主动回合归一化；缺失时退回普通用户回合，兼容只注入最小依赖的测试沙箱
+let normalizeTurnOptions;
+try {
+    ({ normalizeTurnOptions } = require('../core/turn-origin.js'));
+} catch (_) {
+    normalizeTurnOptions = (options) => {
+        const opts = (options && typeof options === 'object') ? options : {};
+        return {
+            origin: typeof opts.origin === 'string' && opts.origin.trim() ? opts.origin.trim().toLowerCase() : 'user',
+            proactive: opts.proactive === true,
+            source: typeof opts.source === 'string' ? opts.source : '',
+            metadata: (opts.metadata && typeof opts.metadata === 'object') ? opts.metadata : {}
+        };
+    };
+}
 const fs = require('fs');
 const path = require('path');
 
@@ -135,9 +150,10 @@ class LLMHandler {
             });
         };
 
-        return async function(prompt) {
+        return async function(prompt, turnOptions) {
             let hasRetriedWithoutImage = false; // 标志：是否已经重试过（避免无限循环）
             let isFirstAttempt = true; // 标志：是否是第一次尝试
+            const turn = normalizeTurnOptions(turnOptions);
             const shouldRunChoreography = shouldRunMotionChoreography(config);
             const choreographyUserMessage = Array.isArray(prompt)
                 ? prompt
@@ -145,6 +161,18 @@ class LLMHandler {
                     .map(item => item.text || '')
                     .join(' ')
                 : prompt;
+
+            // 主动回合（自动对话 / 心情对话 / 插件主动发言）在发送前先让插件检索记忆。
+            // 主动提示词本身没有检索价值，memos 等插件会用最近真实对话构造查询。
+            if (turn.proactive && typeof global.pluginManager?.runProactiveInputHooks === 'function') {
+                await global.pluginManager.runProactiveInputHooks({
+                    text: choreographyUserMessage,
+                    origin: turn.origin,
+                    source: turn.source,
+                    metadata: turn.metadata,
+                    proactive: true
+                }).catch(() => {});
+            }
 
             // 新一轮输入必须终止上一轮尚未完成的编舞请求和时间线。
             motionDirector.cancel('new-turn');
@@ -311,7 +339,13 @@ class LLMHandler {
 
                     // 触发插件 onLLMRequest 钩子（插件可修改 messages）
                     if (global.pluginManager) {
-                        await global.pluginManager.runLLMRequestHooks({ messages: messagesForAPI, tools: allTools }).catch(() => {});
+                        await global.pluginManager.runLLMRequestHooks({
+                            messages: messagesForAPI,
+                            tools: allTools,
+                            origin: turn.origin,
+                            proactive: turn.proactive,
+                            source: turn.source
+                        }).catch(() => {});
                     }
 
                     // 使用统一的LLM客户端
@@ -812,7 +846,15 @@ class LLMHandler {
                     const filteredFinalContent = filterThinkingContent(finalResponseContent);
 
                     // 触发插件 onLLMResponse 钩子（插件可修改 responseObj.text，影响 TTS 内容）
-                    const responseObj = { text: filteredFinalContent || finalResponseContent };
+                    // proactive_internal 保留给只关心“是否主动回合”的旧插件（如 memos 入库守卫）
+                    const responseObj = {
+                        text: filteredFinalContent || finalResponseContent,
+                        userContent: turn.proactive ? undefined : prompt,
+                        origin: turn.origin,
+                        proactive: turn.proactive,
+                        proactive_internal: turn.proactive,
+                        source: turn.source
+                    };
                     if (global.pluginManager) {
                         await global.pluginManager.runLLMResponseHooks(responseObj).catch(() => {});
                     }
