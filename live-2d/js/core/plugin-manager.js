@@ -436,8 +436,24 @@ class PluginManager {
     }
 
     /**
+     * 执行所有插件的 onProactiveInput 钩子
+     * @param {object} event - { text, origin, source, metadata, proactive }
+     */
+    async runProactiveInputHooks(event) {
+        for (const [name, { plugin }] of this._plugins) {
+            try {
+                if (typeof plugin.onProactiveInput === 'function') {
+                    await plugin.onProactiveInput(event);
+                }
+            } catch (e) {
+                logToTerminal('error', `❌ onProactiveInput 插件错误 (${name}): ${e.message}`);
+            }
+        }
+    }
+
+    /**
      * 执行所有插件的 onLLMRequest 钩子
-     * @param {object} request - { messages, tools }
+     * @param {object} request - { messages, tools, origin, proactive, source }
      */
     async runLLMRequestHooks(request) {
         for (const [name, { plugin }] of this._plugins) {
@@ -451,7 +467,7 @@ class PluginManager {
 
     /**
      * 执行所有插件的 onLLMResponse 钩子
-     * @param {object} response - { text }
+     * @param {object} response - { text, userContent, origin, proactive, proactive_internal, source }
      */
     async runLLMResponseHooks(response) {
         for (const [name, { plugin }] of this._plugins) {

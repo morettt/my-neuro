@@ -269,8 +269,9 @@ class VoiceChatFacade {
     }
 
     // ========== sendToLLM 方法（由LLMHandler重写） ==========
-    async sendToLLM(prompt) {
+    async sendToLLM(prompt, turnOptions) {
         // 这个方法会在app-initializer中被LLMHandler.createEnhancedSendToLLM重写
+        // turnOptions: { origin: 'proactive' | 'user', source, metadata }
         // 这里只是占位实现
         console.warn('sendToLLM 应该被 LLMHandler 重写');
     }
