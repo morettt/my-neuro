@@ -102,8 +102,9 @@ class AutoChatModule {
            }
 
            // 🚀 关键简化：直接使用已有的sendToLLM方法！
+           // 标记为主动回合：插件可检索记忆，但不会把 [自动触发] 当主人输入入库
            console.log('调用统一的sendToLLM方法...');
-           await voiceChat.sendToLLM(prompt);
+           await voiceChat.sendToLLM(prompt, { origin: 'proactive', source: 'auto-chat' });
 
            // 清除截图标志
            if (voiceChat._autoScreenshotFlag) {

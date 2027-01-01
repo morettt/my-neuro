@@ -2,6 +2,7 @@ const { Plugin } = require('../../../js/core/plugin-base.js');
 const { MemosClient } = require('./memos-client.js');
 const { MemosTools } = require('./tools.js');
 const { buildBackendEmbeddingConfig } = require('./embedding-config.js');
+const { buildProactiveQuery, shouldSkipAutoSave, extractMessageText } = require('./proactive-recall.js');
 const fs = require('fs');
 const path = require('path');
 
@@ -40,8 +41,24 @@ class MemosPlugin extends Plugin {
         if (!this.client?.enabled || !this._cfg.auto_inject) return;
         if (!['voice', 'text'].includes(event.source)) return;
 
+        await this._recallAndInject(event.text);
+    }
+
+    /**
+     * 主动回合（auto-chat / mood-chat / 插件主动发言）：
+     * 主动提示词不是主人输入，用最近真实对话构造检索查询并注入记忆。
+     */
+    async onProactiveInput(event) {
+        if (!this.client?.enabled || !this._cfg.auto_inject) return;
+
+        const messages = this.context.getMessages();
+        const query = buildProactiveQuery(messages);
+        await this._recallAndInject(query);
+    }
+
+    async _recallAndInject(query) {
         try {
-            const memories = await this.client.search(event.text);
+            const memories = await this.client.search(query);
             if (memories.length > 0) {
                 const text = this.client.formatMemoriesForPrompt(memories);
                 this.context.addSystemPromptPatch('memos-recall', `\n【你对主人的已知记忆，回答时必须自然融入，不要说"根据记忆"】:\n${text}`);
@@ -55,14 +72,13 @@ class MemosPlugin extends Plugin {
 
     async onLLMResponse(response) {
         if (!this.client?.enabled || !this._cfg.auto_save) return;
-        if (response.proactive_internal) return;
 
-        const messages = this.context.getMessages();
-        const lastUser = [...messages].reverse().find(m => m.role === 'user');
-        if (!lastUser) return;
+        // 优先使用本轮输入，避免并发回合改变对话历史中的最后一条消息。
+        const userContent = response.userContent ?? this.context.getMessages().findLast(m => m.role === 'user')?.content;
+        if (userContent == null || shouldSkipAutoSave(response, userContent)) return;
 
         this.client.addWithBuffer([
-            { role: 'user', content: lastUser.content },
+            { role: 'user', content: extractMessageText(userContent) },
             { role: 'assistant', content: response.text }
         ]).catch(err => {
             this.context.log('error', `MemOS 保存对话失败: ${err.message}`);

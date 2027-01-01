@@ -34,6 +34,13 @@ class Plugin {
     async onUserInput(event) {}
 
     /**
+     * 主动回合（自动对话/心情对话/插件主动发言）发送给 LLM 之前
+     * 主动提示词本身不是主人输入，插件可在此基于最近真实对话检索记忆
+     * @param {object} event - { text, origin, source, metadata, proactive }
+     */
+    async onProactiveInput(event) {}
+
+    /**
      * 即将调用 LLM，可修改 request
      * @param {object} request - { messages, tools }
      */
@@ -41,7 +48,7 @@ class Plugin {
 
     /**
      * LLM 回复后，TTS 之前
-     * @param {object} response - { text }
+     * @param {object} response - { text, userContent, origin, proactive, proactive_internal, source }
      */
     async onLLMResponse(response) {}
 

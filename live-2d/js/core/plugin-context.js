@@ -269,10 +269,16 @@ class PluginContext {
      *     { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,...', detail: 'low' } }
      *   ]
      */
-    async sendMessage(content) {
+    async sendMessage(content, options = {}) {
         const voiceChat = global.voiceChat;
         if (!voiceChat) return;
-        await voiceChat.sendToLLM(content);
+        // 插件主动发言默认按主动回合处理：可检索记忆，但不把提示词当主人输入入库
+        const turnOptions = {
+            origin: 'proactive',
+            source: this._pluginName || 'plugin',
+            ...(options && typeof options === 'object' ? options : {})
+        };
+        await voiceChat.sendToLLM(content, turnOptions);
     }
 
     /**
