@@ -63,40 +63,17 @@ class ContextManager {
                 fs.mkdirSync(recordsDir, { recursive: true });
             }
 
+            // 按对象引用找出尚未保存的消息：内容相同的消息（如多次说"你好"）也是不同的消息
+            const savedMessages = new Set(this.voiceChat.fullConversationHistory);
+            const unsavedMessages = this.voiceChat.messages.filter(msg =>
+                (msg.role === 'user' || msg.role === 'assistant' || msg.role === 'tool') &&
+                !savedMessages.has(msg)
+            );
+
             // 保留 tool 消息和 tool_calls 完整结构（工具调用信息不丢失），
             // 写入前先做序列清理，保证落盘的历史永远是 API 合法序列，
             // 下次启动加载后不会再出现 "tool_calls must be followed by tool messages"
-            const currentSessionMessages = sanitizeToolMessageSequence(
-                this.voiceChat.messages.filter(msg =>
-                    msg.role === 'user' || msg.role === 'assistant' || msg.role === 'tool'
-                )
-            );
-
-            // 对比 fullConversationHistory，找出本次会话新增的消息
-            const newMessages = [];
-            for (const msg of currentSessionMessages) {
-                // 检查这条消息是否已经在 fullConversationHistory 中
-                const isInHistory = this.voiceChat.fullConversationHistory.some(historyMsg => {
-                    if (historyMsg.role !== msg.role) {
-                        return false;
-                    }
-
-                    // content、tool_call_id、tool_calls 全部一致才算同一条，
-                    // 避免相同内容的工具调用/响应被误判为重复而丢失
-                    const msgToolCalls = JSON.stringify(msg.tool_calls || []);
-                    const historyToolCalls = JSON.stringify(historyMsg.tool_calls || []);
-                    const msgAttachments = JSON.stringify(msg.attachments || []);
-                    const historyAttachments = JSON.stringify(historyMsg.attachments || []);
-                    return historyMsg.content === msg.content &&
-                        historyMsg.tool_call_id === msg.tool_call_id &&
-                        msgToolCalls === historyToolCalls &&
-                        msgAttachments === historyAttachments;
-                });
-
-                if (!isInHistory) {
-                    newMessages.push(msg);
-                }
-            }
+            const newMessages = sanitizeToolMessageSequence(unsavedMessages);
 
             // 如果没有新消息，直接返回
             if (newMessages.length === 0) {
@@ -111,7 +88,7 @@ class ContextManager {
             }
 
             // 更新完整历史记录供下次使用
-            this.voiceChat.fullConversationHistory.push(...newMessages);
+            this.voiceChat.fullConversationHistory.push(...unsavedMessages);
 
             console.log(`对话历史已追加，新增 ${newMessages.length} 条消息，总计 ${this.voiceChat.fullConversationHistory.length} 条`);
         } catch (error) {
